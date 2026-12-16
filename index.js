@@ -1,4 +1,6 @@
 const http = require('http');
+const QRCode = require('qrcode');
+let lastQR = null, botReady = false;
 
 const PORT = process.env.PORT || 8080;
 const page = `<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Toko Richar - Bot WhatsApp</title>
@@ -6,51 +8,75 @@ const page = `<!doctype html><html lang="id"><head><meta charset="utf-8"><meta n
 <h1>Toko Richar</h1><p>Bot WhatsApp siap pakai.</p><h2>Daftar Harga</h2><ul><li>Bot Basic - 20rb / bulan</li><li>Bot Pro - 50rb / bulan</li><li>Bot VIP - 100rb / bulan</li></ul>
 <p><a href="https://wa.me/6285774475000?text=Halo%2C%20saya%20mau%20order%20Bot%20WhatsApp%20dari%20Toko%20Richar">Order via WhatsApp</a></p></body></html>`;
 http.createServer((req, res) => {
+  if (req.url === '/qr') {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    if (!lastQR) return res.end('<meta http-equiv="refresh" content="5"><p>' + (botReady ? 'Bot sudah online, tidak perlu scan.' : 'QR belum siap, tunggu sebentar...') + '</p>');
+    return QRCode.toDataURL(lastQR).then((u) => res.end('<meta http-equiv="refresh" content="20"><h3>Scan di WhatsApp > Perangkat tertaut</h3><img src="' + u + '" width="300">'));
+  }
   if (req.url === '/health') { res.writeHead(200); return res.end('ok'); }
   res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
   res.end(page);
 }).listen(PORT, '0.0.0.0', () => console.log('HTTP listening on ' + PORT));
 
 
+
 const { Client, LocalAuth } = require('whatsapp-web.js');
 const qrcode = require('qrcode-terminal');
 
-const MENU = `Halo kak, selamat datang di Toko Richar 🙏
-Mau order yang mana kak?
+process.on('unhandledRejection', (e) => console.error('unhandledRejection:', e));
+process.on('uncaughtException', (e) => console.error('uncaughtException:', e));
+
+const MENU = `Halo kak, mau cari yang mana? Santai aja tanya-tanya dulu boleh kok 😊
 1. Bot Basic - 20rb / bulan
 2. Bot Pro - 50rb / bulan
 3. Bot VIP - 100rb / bulan
-Ketik angka 1 / 2 / 3 ya kak`;
+Tinggal ketik angka 1 / 2 / 3 ya kak, atau tanya apa aja dulu juga gapapa`;
 const PAKET = { '1': 'Bot Basic - 20rb / bulan', '2': 'Bot Pro - 50rb / bulan', '3': 'Bot VIP - 100rb / bulan' };
-const DONE = 'Siap kak, orderan kakak dicatat. Tunggu ya, admin kami akan hubungi kakak sebentar lagi 🙏';
+const DONE = 'Siap kak, makasih ya! Orderannya udah gue catat, admin bakal hubungin kakak bentar lagi 🙌';
 const pilihan = new Map();
 
-const client = new Client({
-  authStrategy: new LocalAuth({ dataPath: process.env.SESSION_DIR || 'session' }),
-  puppeteer: {
-    executablePath: process.env.PUPPETEER_EXECUTABLE_PATH || undefined,
-    args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage', '--disable-gpu'],
-  },
-});
+let client = null, restarting = false;
 
-client.on('qr', (qr) => { console.log('Scan QR ini di WhatsApp > Perangkat tertaut (nomor 6285774475000):'); qrcode.generate(qr, { small: true }); });
-client.on('ready', () => console.log('BOT RICHAR ONLINE!'));
-client.on('auth_failure', (m) => { console.error('Auth gagal:', m); process.exit(1); });
-client.on('disconnected', (r) => { console.error('Terputus:', r); process.exit(1); });
+function start() {
+  client = new Client({
+    authStrategy: new LocalAuth({ dataPath: process.env.SESSION_DIR || 'session' }),
+    puppeteer: {
+      executablePath: process.env.PUPPETEER_EXECUTABLE_PATH || undefined,
+      args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage', '--disable-gpu', '--no-zygote'],
+    },
+  });
+  client.on('qr', (qr) => { lastQR = qr; console.log('Scan QR ini (atau buka /qr di web), nomor 6285774475000:'); qrcode.generate(qr, { small: true }); });
+  client.on('ready', () => { botReady = true; lastQR = null; console.log('BOT RICHAR ONLINE!'); });
+  client.on('auth_failure', (m) => { console.error('Auth gagal:', m); restart(); });
+  client.on('disconnected', (r) => { console.error('Terputus:', r); restart(); });
+  client.on('message', onMessage);
+  client.initialize().catch((e) => { console.error('Init bot gagal:', e && e.message); restart(); });
+}
 
-client.on('message', async (msg) => {
-  if (msg.fromMe || msg.isStatus || !msg.from.endsWith('@c.us')) return;
-  const cmd = (msg.body || '').trim().toLowerCase();
-  if (PAKET[cmd]) {
-    pilihan.set(msg.from, cmd);
-    return msg.reply(`Kakak pilih ${PAKET[cmd]}. Mau lanjut order kak? Ketik YA`);
-  }
-  if (cmd === 'ya' && pilihan.has(msg.from)) {
-    pilihan.delete(msg.from);
-    console.log('ORDER dari', msg.from);
-    return msg.reply(DONE);
-  }
-  return client.sendMessage(msg.from, MENU);
-});
+function restart() {
+  if (restarting) return;
+  restarting = true; botReady = false;
+  const old = client;
+  Promise.resolve().then(() => old && old.destroy()).catch(() => {}).finally(() => {
+    setTimeout(() => { restarting = false; start(); }, 15000);
+  });
+}
 
-client.initialize();
+async function onMessage(msg) {
+  try {
+    if (msg.fromMe || msg.isStatus || !msg.from.endsWith('@c.us')) return;
+    const cmd = (msg.body || '').trim().toLowerCase();
+    if (PAKET[cmd]) {
+      pilihan.set(msg.from, cmd);
+      return await msg.reply(`Boleh banget kak, ${PAKET[cmd]} ya! Harganya segitu, tenang aja gak harus langsung beli kok. Kalau udah mantap, ketik YA, gue bantu prosesin sekarang 😊`);
+    }
+    if (cmd === 'ya' && pilihan.has(msg.from)) {
+      pilihan.delete(msg.from);
+      console.log('ORDER dari', msg.from);
+      return await msg.reply(DONE);
+    }
+    return await client.sendMessage(msg.from, MENU);
+  } catch (e) { console.error('Gagal balas:', e && e.message); }
+}
+
+start();
