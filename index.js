@@ -38,7 +38,7 @@ async function start() {
       await sock.sendMessage(from, { text: `*STOK READY!*\n\nBot Basic: READY\nBot Pro: READY\nBot VIP: READY` });
     }
     if (cmd === '!order') {
-      await sock.sendMessage(from, { text: `*CARA ORDER*\n\n1. Pilih paket (!harga)\n2. Chat admin\n3. Transfer & bot langsung aktif\n\nAdmin: wa.me/6281234567890` });
+      await sock.sendMessage(from, { text: `*CARA ORDER*\n\n1. Pilih paket (!harga)\n2. Chat admin\n3. Transfer & bot langsung aktif\n\nAdmin: wa.me/6285774475000` });
     }
     // Stiker
     if (msg.message.imageMessage && text.toLowerCase().includes('!stiker')) {
