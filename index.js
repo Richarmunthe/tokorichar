@@ -1,5 +1,17 @@
 const { default: makeWASocket, useMultiFileAuthState, DisconnectReason } = require('@whiskeysockets/baileys');
 const pino = require('pino');
+const http = require('http');
+
+const PORT = process.env.PORT || 8080;
+const page = `<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Toko Richar - Bot WhatsApp</title>
+<style>body{font-family:system-ui,sans-serif;max-width:640px;margin:40px auto;padding:0 16px;color:#222}li{margin:6px 0}</style></head><body>
+<h1>Toko Richar</h1><p>Bot WhatsApp siap pakai.</p><h2>Daftar Harga</h2><ul><li>Bot Basic - 20rb / bulan</li><li>Bot Pro - 50rb / bulan</li><li>Bot VIP - 100rb / bulan</li></ul>
+<p><a href="https://wa.me/6281234567890">Order via WhatsApp</a></p></body></html>`;
+http.createServer((req, res) => {
+  if (req.url === '/health') { res.writeHead(200); return res.end('ok'); }
+  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+  res.end(page);
+}).listen(PORT, '0.0.0.0', () => console.log('HTTP listening on ' + PORT));
 
 async function start() {
   const { state, saveCreds } = await useMultiFileAuthState('session');
