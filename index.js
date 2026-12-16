@@ -13,37 +13,46 @@ http.createServer((req, res) => {
   res.end(page);
 }).listen(PORT, '0.0.0.0', () => console.log('HTTP listening on ' + PORT));
 
-async function start() {
-  const { state, saveCreds } = await useMultiFileAuthState('session');
-  const sock = makeWASocket({ logger: pino({ level: 'silent' }), auth: state, printQRInTerminal: true });
-  sock.ev.on('creds.update', saveCreds);
-  sock.ev.on('connection.update', (u) => {
-    if (u.connection === 'open') console.log('BOT RICHAR ONLINE!');
-  });
 
-  sock.ev.on('messages.upsert', async (m) => {
-    const msg = m.messages[0];
-    if (!msg.message || msg.key.fromMe) return;
-    const from = msg.key.remoteJid;
-    const text = msg.message.conversation || msg.message.extendedTextMessage?.text || '';
-    const cmd = text.toLowerCase().trim();
+const { Client, LocalAuth } = require('whatsapp-web.js');
+const qrcode = require('qrcode-terminal');
 
-    if (cmd === '!menu' || cmd === 'menu' || cmd === 'hi' || cmd === 'halo') {
-      await sock.sendMessage(from, { text: `*BOT RICHAR - TOKO BOT*\n\n!menu - Lihat menu\n!harga - Daftar harga\n!stok - Cek stok\n!order - Cara order\n\nKirim foto + caption !stiker buat jadi stiker!` });
-    }
-    if (cmd === '!harga') {
-      await sock.sendMessage(from, { text: `*DAFTAR HARGA BOT*\n\nBot Basic - 20rb / bulan\nBot Pro - 50rb / bulan\nBot VIP - 100rb / bulan\n\nOrder: ketik !order` });
-    }
-    if (cmd === '!stok') {
-      await sock.sendMessage(from, { text: `*STOK READY!*\n\nBot Basic: READY\nBot Pro: READY\nBot VIP: READY` });
-    }
-    if (cmd === '!order') {
-      await sock.sendMessage(from, { text: `*CARA ORDER*\n\n1. Pilih paket (!harga)\n2. Chat admin\n3. Transfer & bot langsung aktif\n\nAdmin: wa.me/6285774475000` });
-    }
-    // Stiker
-    if (msg.message.imageMessage && text.toLowerCase().includes('!stiker')) {
-      await sock.sendMessage(from, { text: 'Foto diterima! Fitur stiker aktif di versi Pro ya bos!' });
-    }
-  });
-}
-start();
+const MENU = `Halo kak, selamat datang di Toko Richar 🙏
+Mau order yang mana kak?
+1. Bot Basic - 20rb / bulan
+2. Bot Pro - 50rb / bulan
+3. Bot VIP - 100rb / bulan
+Ketik angka 1 / 2 / 3 ya kak`;
+const PAKET = { '1': 'Bot Basic - 20rb / bulan', '2': 'Bot Pro - 50rb / bulan', '3': 'Bot VIP - 100rb / bulan' };
+const DONE = 'Siap kak, orderan kakak dicatat. Tunggu ya, admin kami akan hubungi kakak sebentar lagi 🙏';
+const pilihan = new Map();
+
+const client = new Client({
+  authStrategy: new LocalAuth({ dataPath: process.env.SESSION_DIR || 'session' }),
+  puppeteer: {
+    executablePath: process.env.PUPPETEER_EXECUTABLE_PATH || undefined,
+    args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage', '--disable-gpu'],
+  },
+});
+
+client.on('qr', (qr) => { console.log('Scan QR ini di WhatsApp > Perangkat tertaut (nomor 6285774475000):'); qrcode.generate(qr, { small: true }); });
+client.on('ready', () => console.log('BOT RICHAR ONLINE!'));
+client.on('auth_failure', (m) => { console.error('Auth gagal:', m); process.exit(1); });
+client.on('disconnected', (r) => { console.error('Terputus:', r); process.exit(1); });
+
+client.on('message', async (msg) => {
+  if (msg.fromMe || msg.isStatus || !msg.from.endsWith('@c.us')) return;
+  const cmd = (msg.body || '').trim().toLowerCase();
+  if (PAKET[cmd]) {
+    pilihan.set(msg.from, cmd);
+    return msg.reply(`Kakak pilih ${PAKET[cmd]}. Mau lanjut order kak? Ketik YA`);
+  }
+  if (cmd === 'ya' && pilihan.has(msg.from)) {
+    pilihan.delete(msg.from);
+    console.log('ORDER dari', msg.from);
+    return msg.reply(DONE);
+  }
+  return client.sendMessage(msg.from, MENU);
+});
+
+client.initialize();
