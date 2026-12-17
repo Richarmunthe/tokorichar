@@ -45,12 +45,29 @@ const pilihan = new Map();
 
 let client = null, restarting = false;
 
+function cleanLocks(dir) {
+  const fs = require('fs'), path = require('path');
+  (function walk(d, depth) {
+    let es = []; try { es = fs.readdirSync(d, { withFileTypes: true }); } catch (e) { return; }
+    for (const e of es) {
+      const p = path.join(d, e.name);
+      if (/^Singleton(Lock|Cookie|Socket)$/.test(e.name)) { try { fs.unlinkSync(p); } catch (_) {} }
+      else if (e.isDirectory() && depth < 3) walk(p, depth + 1);
+    }
+  })(dir, 0);
+}
+
 function start() {
+  cleanLocks(process.env.SESSION_DIR || 'session');
   client = new Client({
     authStrategy: new LocalAuth({ dataPath: process.env.SESSION_DIR || 'session' }),
+    authTimeoutMs: 120000,
     puppeteer: {
+      headless: true,
+      protocolTimeout: 240000,
+      timeout: 120000,
       executablePath: process.env.PUPPETEER_EXECUTABLE_PATH || undefined,
-      args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage', '--disable-gpu', '--no-zygote'],
+      args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage', '--disable-gpu'],
     },
   });
   client.on('qr', (qr) => { lastQR = qr; console.log('Scan QR ini (atau buka /qr di web), nomor 6285774475000:'); qrcode.generate(qr, { small: true }); });
@@ -58,6 +75,8 @@ function start() {
   client.on('auth_failure', (m) => { console.error('Auth gagal:', m); restart(); });
   client.on('disconnected', (r) => { console.error('Terputus:', r); restart(); });
   client.on('message', onMessage);
+  const t = setTimeout(() => { console.error('Init melewati 3 menit, restart'); restart(); }, 180000);
+  client.on('ready', () => clearTimeout(t));
   client.initialize().catch((e) => { console.error('Init bot gagal:', e && e.message); restart(); });
 }
 
