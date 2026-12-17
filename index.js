@@ -8,10 +8,18 @@ const page = `<!doctype html><html lang="id"><head><meta charset="utf-8"><meta n
 <h1>Toko Richar</h1><p>Bot WhatsApp siap pakai.</p><h2>Daftar Harga</h2><ul><li>Bot Basic - 20rb / bulan</li><li>Bot Pro - 50rb / bulan</li><li>Bot VIP - 100rb / bulan</li></ul>
 <p><a href="https://wa.me/6285774475000?text=Halo%2C%20saya%20mau%20order%20Bot%20WhatsApp%20dari%20Toko%20Richar">Order via WhatsApp</a></p></body></html>`;
 http.createServer((req, res) => {
-  if (req.url === '/qr') {
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-    if (!lastQR) return res.end('<meta http-equiv="refresh" content="5"><p>' + (botReady ? 'Bot sudah online, tidak perlu scan.' : 'QR belum siap, tunggu sebentar...') + '</p>');
-    return QRCode.toDataURL(lastQR).then((u) => res.end('<meta http-equiv="refresh" content="20"><h3>Scan di WhatsApp > Perangkat tertaut</h3><img src="' + u + '" width="300">'));
+  const path = req.url.split('?')[0];
+  if (path === '/qr.png') {
+    if (!lastQR) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('QR belum siap'); }
+    return QRCode.toBuffer(lastQR, { type: 'png', width: 400, margin: 2 })
+      .then((buf) => { res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'no-store' }); res.end(buf); })
+      .catch(() => { res.writeHead(500); res.end('gagal membuat QR'); });
+  }
+  if (path === '/qr') {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+    const head = '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>QR WhatsApp</title><body style="font-family:system-ui,sans-serif;text-align:center;padding:24px">';
+    if (!lastQR) return res.end(head + '<meta http-equiv="refresh" content="5"><p>' + (botReady ? 'Bot sudah online, tidak perlu scan.' : 'QR belum siap, tunggu sebentar...') + '</p>');
+    return res.end(head + '<meta http-equiv="refresh" content="20"><h3>Scan di WhatsApp &gt; Perangkat tertaut</h3><img src="/qr.png?t=' + Date.now() + '" width="320" height="320" alt="QR WhatsApp">');
   }
   if (req.url === '/health') { res.writeHead(200); return res.end('ok'); }
   res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
