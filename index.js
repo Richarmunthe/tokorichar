@@ -43,7 +43,7 @@ const PAKET = { '1': 'Bot Basic - 20rb / bulan', '2': 'Bot Pro - 50rb / bulan', 
 const DONE = 'Siap kak, makasih ya! Orderannya udah gue catat, admin bakal hubungin kakak bentar lagi 🙌';
 const pilihan = new Map();
 
-let client = null, restarting = false;
+let client = null, restarting = false, failCount = 0, initTimer = null;
 
 function cleanLocks(dir) {
   const fs = require('fs'), path = require('path');
@@ -58,34 +58,53 @@ function cleanLocks(dir) {
 }
 
 function start() {
-  cleanLocks(process.env.SESSION_DIR || 'session');
-  client = new Client({
-    authStrategy: new LocalAuth({ dataPath: process.env.SESSION_DIR || 'session' }),
+  const dir = process.env.SESSION_DIR || 'session';
+  // Setelah 3x gagal berturut-turut, anggap sesi korup: hapus supaya QR baru muncul
+  if (failCount >= 3) {
+    console.error('Gagal ' + failCount + 'x berturut-turut, hapus sesi lama agar QR baru muncul');
+    try { require('fs').rmSync(dir, { recursive: true, force: true }); } catch (_) {}
+    failCount = 0;
+  }
+  cleanLocks(dir);
+  lastQR = null;
+  const c = new Client({
+    authStrategy: new LocalAuth({ dataPath: dir }),
     authTimeoutMs: 120000,
+    webVersionCache: { type: 'remote', remotePath: 'https://raw.githubusercontent.com/wppconnect-team/wa-version/main/html/{version}.html' },
     puppeteer: {
       headless: true,
       protocolTimeout: 240000,
       timeout: 120000,
       executablePath: process.env.PUPPETEER_EXECUTABLE_PATH || undefined,
-      args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage', '--disable-gpu'],
+      args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage', '--disable-gpu', '--no-zygote', '--disable-extensions', '--disable-background-networking', '--mute-audio'],
     },
   });
-  client.on('qr', (qr) => { lastQR = qr; console.log('Scan QR ini (atau buka /qr di web), nomor 6285774475000:'); qrcode.generate(qr, { small: true }); });
-  client.on('ready', () => { botReady = true; lastQR = null; console.log('BOT RICHAR ONLINE!'); });
-  client.on('auth_failure', (m) => { console.error('Auth gagal:', m); restart(); });
-  client.on('disconnected', (r) => { console.error('Terputus:', r); restart(); });
-  client.on('message', onMessage);
-  const t = setTimeout(() => { console.error('Init melewati 3 menit, restart'); restart(); }, 180000);
-  client.on('ready', () => clearTimeout(t));
-  client.initialize().catch((e) => { console.error('Init bot gagal:', e && e.message); restart(); });
+  client = c;
+  const stale = () => client !== c;
+  c.on('qr', (qr) => { if (stale()) return; failCount = 0; lastQR = qr; console.log('Scan QR ini (atau buka /qr di web), nomor 6285774475000:'); qrcode.generate(qr, { small: true }); });
+  c.on('authenticated', () => { if (!stale()) failCount = 0; });
+  c.on('ready', () => { if (stale()) return; botReady = true; lastQR = null; failCount = 0; clearTimeout(initTimer); console.log('BOT RICHAR ONLINE!'); });
+  c.on('auth_failure', (m) => { if (stale()) return; console.error('Auth gagal:', m); failCount++; restart(); });
+  c.on('disconnected', (r) => { if (stale()) return; console.error('Terputus:', r); restart(); });
+  c.on('message', onMessage);
+  clearTimeout(initTimer);
+  initTimer = setTimeout(() => { if (stale() || botReady) return; console.error('Init melewati 4 menit, restart'); failCount++; restart(); }, 240000);
+  // jalan di background, tidak memblok server HTTP
+  setImmediate(() => {
+    c.initialize().catch((e) => { if (stale()) return; console.error('Init bot gagal:', e && e.message); failCount++; restart(); });
+  });
 }
 
 function restart() {
   if (restarting) return;
-  restarting = true; botReady = false;
-  const old = client;
-  Promise.resolve().then(() => old && old.destroy()).catch(() => {}).finally(() => {
-    setTimeout(() => { restarting = false; start(); }, 15000);
+  restarting = true; botReady = false; lastQR = null;
+  clearTimeout(initTimer);
+  const old = client; client = null;
+  Promise.race([
+    Promise.resolve().then(() => old && old.destroy()).catch(() => {}),
+    new Promise((r) => setTimeout(r, 20000)),
+  ]).finally(() => {
+    setTimeout(() => { restarting = false; start(); }, 10000);
   });
 }
 
